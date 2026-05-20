@@ -1,0 +1,67 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MessageStatus {
+  LOCKED
+  RELEASED
+  CANCELLED
+}
+
+enum ReleaseType {
+  MANUAL
+  TRUSTED_CONTACTS
+  INACTIVITY
+}
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  credits         Credit?
+  sentMessages    Message[]
+  trustedContacts TrustedContact[]
+}
+
+model Credit {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  balance   Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Message {
+  id               String        @id @default(uuid())
+  senderId         String
+  recipientEmail   String
+  title            String
+  encryptedContent String
+  status           MessageStatus @default(LOCKED)
+  releaseType      ReleaseType   @default(MANUAL)
+  createdAt        DateTime      @default(now())
+  releasedAt       DateTime?
+
+  sender User @relation(fields: [senderId], references: [id], onDelete: Cascade)
+}
+
+model TrustedContact {
+  id        String   @id @default(uuid())
+  userId    String
+  name      String
+  email     String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
