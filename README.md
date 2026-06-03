@@ -25,6 +25,14 @@
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
 
+## Auth Validation Rules
+
+Server-side auth validation is enforced in `src/auth/auth.service.ts`:
+
+- Email: required and valid format.
+- Password: required, `8-64` chars, must include letters and numbers, no spaces.
+- Name (register): required.
+
 ## Project setup
 
 ```bash
