@@ -65,18 +65,33 @@ $ npm run test:e2e
 $ npm run test:cov
 ```
 
-## Deployment
+## Render deployment
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+Create a Render PostgreSQL database first, then create a Render Web Service for this API.
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+Render Web Service settings:
+
+- Root Directory: `api`
+- Language: `Node`
+- Build Command: `npm install && npm run render:build`
+- Start Command: `npm run render:start`
+- Health Check Path: `/`
+
+Required environment variables:
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+DATABASE_URL="your_render_postgres_internal_database_url"
+JWT_SECRET="use_a_long_random_secret"
+CORS_ORIGINS="https://your-frontend-domain.com"
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+For multiple frontend domains, separate origins with commas:
+
+```bash
+CORS_ORIGINS="https://your-site.com,https://admin.your-site.com"
+```
+
+The server listens on Render's `PORT` automatically and binds to `0.0.0.0` so it can receive public internet traffic.
 
 ## Resources
 
