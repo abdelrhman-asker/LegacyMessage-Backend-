@@ -74,8 +74,13 @@ Render Web Service settings:
 - Root Directory: `api`
 - Language: `Node`
 - Build Command: `npm install && npm run render:build`
-- Start Command: `npm run render:start`
+- Start Command: `npm run db:deploy && npm run render:start`
 - Health Check Path: `/`
+
+If your Render plan supports a Pre-Deploy Command, use this instead:
+
+- Pre-Deploy Command: `npm run db:deploy`
+- Start Command: `npm run render:start`
 
 Required environment variables:
 
