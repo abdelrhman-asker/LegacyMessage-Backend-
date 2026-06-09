@@ -5,6 +5,7 @@ import { UsersModule } from './users/users.module';
 import { CreditsModule } from './credits/credits.module';
 import { MessagesModule } from './messages/messages.module';
 import { TrustedContactsModule } from './trusted-contacts/trusted-contacts.module';
+import { FriendsModule } from './friends/friends.module';
 
 @Module({
   imports: [
@@ -12,6 +13,7 @@ import { TrustedContactsModule } from './trusted-contacts/trusted-contacts.modul
     AuthModule,
     UsersModule,
     CreditsModule,
+    FriendsModule,
     MessagesModule,
     TrustedContactsModule,
   ],

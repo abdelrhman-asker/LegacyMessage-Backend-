@@ -23,13 +23,17 @@ model User {
   id           String   @id @default(uuid())
   name         String
   email        String   @unique
+  username     String   @unique
   passwordHash String
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  credits         Credit?
-  sentMessages    Message[]
-  trustedContacts TrustedContact[]
+  credits             Credit?
+  sentMessages        Message[]        @relation("MessageSender")
+  receivedMessages    Message[]        @relation("MessageRecipient")
+  friendships         Friendship[]     @relation("FriendshipUser")
+  friendedBy          Friendship[]     @relation("FriendshipFriend")
+  trustedContacts     TrustedContact[]
 }
 
 model Credit {
@@ -45,6 +49,7 @@ model Credit {
 model Message {
   id               String        @id @default(uuid())
   senderId         String
+  recipientId      String?
   recipientEmail   String
   title            String
   encryptedContent String
@@ -53,7 +58,21 @@ model Message {
   createdAt        DateTime      @default(now())
   releasedAt       DateTime?
 
-  sender User @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  sender    User  @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient User? @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: SetNull)
+}
+
+model Friendship {
+  id        String   @id @default(uuid())
+  userId    String
+  friendId  String
+  createdAt DateTime @default(now())
+
+  user   User @relation("FriendshipUser", fields: [userId], references: [id], onDelete: Cascade)
+  friend User @relation("FriendshipFriend", fields: [friendId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, friendId])
+  @@index([friendId])
 }
 
 model TrustedContact {

@@ -12,6 +12,7 @@ import { LoginDto } from './dto/login.dto';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PASSWORD_REGEX = /^(?=.*[A-Za-z])(?=.*\d)\S{8,64}$/;
+const USERNAME_REGEX = /^[a-z0-9_]{3,24}$/;
 
 @Injectable()
 export class AuthService {
@@ -22,6 +23,7 @@ export class AuthService {
   async register(dto: RegisterDto) {
     const name = this.validateAndNormalizeName(dto?.name);
     const email = this.validateAndNormalizeEmail(dto?.email);
+    const requestedUsername = this.validateAndNormalizeUsername(dto?.username);
     const password = this.validatePassword(dto?.password);
 
     const existingUser = await this.prisma.user.findUnique({
@@ -33,12 +35,17 @@ export class AuthService {
       throw new BadRequestException('Email is already registered');
     }
 
+    const username = await this.findAvailableUsername(
+      requestedUsername || this.usernameBaseFromEmail(email),
+      Boolean(requestedUsername),
+    );
     const passwordHash = await bcrypt.hash(password, 10);
 
     const user = await this.prisma.user.create({
       data: {
         name,
         email,
+        username,
         passwordHash,
         credits: {
           create: {
@@ -185,5 +192,67 @@ export class AuthService {
     }
 
     return password;
+  }
+
+  private validateAndNormalizeUsername(username: unknown) {
+    if (username === undefined || username === null || username === '') {
+      return null;
+    }
+
+    if (typeof username !== 'string') {
+      throw new BadRequestException('Username must be text');
+    }
+
+    const normalizedUsername = username.trim().replace(/^@+/, '').toLowerCase();
+
+    if (!USERNAME_REGEX.test(normalizedUsername)) {
+      throw new BadRequestException(
+        'Username must be 3-24 chars and use only letters, numbers, or underscores',
+      );
+    }
+
+    return normalizedUsername;
+  }
+
+  private usernameBaseFromEmail(email: string) {
+    const [localPart] = email.split('@');
+    const normalized = localPart
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 20);
+
+    return normalized || 'user';
+  }
+
+  private async findAvailableUsername(baseUsername: string, isRequested: boolean) {
+    if (isRequested) {
+      const existingUser = await this.prisma.user.findUnique({
+        where: { username: baseUsername },
+      });
+
+      if (existingUser) {
+        throw new BadRequestException('Username is already taken');
+      }
+
+      return baseUsername;
+    }
+
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      const suffix = attempt === 0 ? '' : `${attempt + 1}`;
+      const username = `${baseUsername}${suffix}`.slice(0, 24);
+      const existingUser = await this.prisma.user.findUnique({
+        where: { username },
+      });
+
+      if (!existingUser) {
+        return username;
+      }
+    }
+
+    return `${baseUsername.slice(0, 15)}_${Date.now().toString(36)}`.slice(
+      0,
+      24,
+    );
   }
 }
