@@ -43,6 +43,28 @@ export class FriendsController {
     );
   }
 
+  @Post('requests/:requestId/accept')
+  acceptFriendRequest(
+    @Headers('authorization') authorization: string | undefined,
+    @Param('requestId') requestId: string,
+  ) {
+    return this.friendsService.acceptFriendRequest(
+      this.getUserId(authorization),
+      requestId,
+    );
+  }
+
+  @Post('requests/:requestId/decline')
+  declineFriendRequest(
+    @Headers('authorization') authorization: string | undefined,
+    @Param('requestId') requestId: string,
+  ) {
+    return this.friendsService.declineFriendRequest(
+      this.getUserId(authorization),
+      requestId,
+    );
+  }
+
   private getUserId(authorization?: string) {
     if (!authorization) {
       throw new UnauthorizedException('Missing authorization header');

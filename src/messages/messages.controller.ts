@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Headers,
+  Param,
   Post,
   Query,
   UnauthorizedException,
@@ -35,6 +36,17 @@ export class MessagesController {
     @Body() dto: SendMessageDto,
   ) {
     return this.messagesService.sendMessage(this.getUserId(authorization), dto);
+  }
+
+  @Post(':messageId/read')
+  markMessageRead(
+    @Headers('authorization') authorization: string | undefined,
+    @Param('messageId') messageId: string,
+  ) {
+    return this.messagesService.markMessageRead(
+      this.getUserId(authorization),
+      messageId,
+    );
   }
 
   private getUserId(authorization?: string) {

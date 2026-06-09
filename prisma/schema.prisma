@@ -19,6 +19,12 @@ enum ReleaseType {
   INACTIVITY
 }
 
+enum FriendRequestStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
 model User {
   id           String   @id @default(uuid())
   name         String
@@ -33,6 +39,8 @@ model User {
   receivedMessages    Message[]        @relation("MessageRecipient")
   friendships         Friendship[]     @relation("FriendshipUser")
   friendedBy          Friendship[]     @relation("FriendshipFriend")
+  sentFriendRequests  FriendRequest[]  @relation("FriendRequestRequester")
+  receivedFriendRequests FriendRequest[] @relation("FriendRequestRecipient")
   trustedContacts     TrustedContact[]
 }
 
@@ -57,6 +65,7 @@ model Message {
   releaseType      ReleaseType   @default(MANUAL)
   createdAt        DateTime      @default(now())
   releasedAt       DateTime?
+  readAt           DateTime?
 
   sender    User  @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
   recipient User? @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: SetNull)
@@ -73,6 +82,22 @@ model Friendship {
 
   @@unique([userId, friendId])
   @@index([friendId])
+}
+
+model FriendRequest {
+  id          String              @id @default(uuid())
+  requesterId String
+  recipientId String
+  status      FriendRequestStatus @default(PENDING)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  respondedAt DateTime?
+
+  requester User @relation("FriendRequestRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  recipient User @relation("FriendRequestRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, recipientId])
+  @@index([recipientId, status])
 }
 
 model TrustedContact {

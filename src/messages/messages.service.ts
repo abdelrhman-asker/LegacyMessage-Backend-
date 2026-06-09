@@ -126,6 +126,47 @@ export class MessagesService {
     };
   }
 
+  async markMessageRead(userId: string, messageId: string) {
+    const message = await this.prisma.message.findUnique({
+      where: { id: messageId },
+      include: {
+        sender: {
+          select: userSelect,
+        },
+        recipient: {
+          select: userSelect,
+        },
+      },
+    });
+
+    if (!message) {
+      throw new NotFoundException('Message not found');
+    }
+
+    if (message.recipientId !== userId) {
+      throw new ForbiddenException('You can only mark received messages as read');
+    }
+
+    const updatedMessage = await this.prisma.message.update({
+      where: { id: messageId },
+      data: {
+        readAt: message.readAt ?? new Date(),
+      },
+      include: {
+        sender: {
+          select: userSelect,
+        },
+        recipient: {
+          select: userSelect,
+        },
+      },
+    });
+
+    return {
+      message: this.toMessageResponse(updatedMessage, userId),
+    };
+  }
+
   private async findRecipient(dto: SendMessageDto) {
     if (dto?.recipientId) {
       const recipient = await this.prisma.user.findUnique({
@@ -228,6 +269,8 @@ export class MessagesService {
       releaseType: message.releaseType,
       createdAt: message.createdAt,
       releasedAt: message.releasedAt,
+      readAt: message.readAt,
+      unread: message.recipientId === userId && !message.readAt,
       direction: message.senderId === userId ? 'sent' : 'received',
       sender: message.sender,
       recipient:

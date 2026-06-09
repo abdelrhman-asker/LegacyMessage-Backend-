@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AddFriendDto } from './dto/add-friend.dto';
 
@@ -6,6 +6,13 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const USERNAME_REGEX = /^[a-z0-9_]{3,24}$/;
 
 const friendSelect = {
+  id: true,
+  name: true,
+  email: true,
+  username: true,
+} as const;
+
+const requestUserSelect = {
   id: true,
   name: true,
   email: true,
@@ -29,9 +36,46 @@ export class FriendsService {
       },
     });
 
+    const [incomingRequests, outgoingRequests] = await Promise.all([
+      this.prisma.friendRequest.findMany({
+        where: {
+          recipientId: userId,
+          status: 'PENDING',
+        },
+        include: {
+          requester: {
+            select: requestUserSelect,
+          },
+        },
+        orderBy: {
+          createdAt: 'desc',
+        },
+      }),
+      this.prisma.friendRequest.findMany({
+        where: {
+          requesterId: userId,
+          status: 'PENDING',
+        },
+        include: {
+          recipient: {
+            select: requestUserSelect,
+          },
+        },
+        orderBy: {
+          createdAt: 'desc',
+        },
+      }),
+    ]);
+
     return {
       friends: friendships.map((friendship) =>
         this.toFriendResponse(friendship.friend, friendship.createdAt),
+      ),
+      incomingRequests: incomingRequests.map((request) =>
+        this.toFriendRequestResponse(request, 'incoming'),
+      ),
+      outgoingRequests: outgoingRequests.map((request) =>
+        this.toFriendRequestResponse(request, 'outgoing'),
       ),
     };
   }
@@ -53,18 +97,113 @@ export class FriendsService {
       throw new BadRequestException('You cannot add yourself as a friend');
     }
 
+    const existingFriendship = await this.prisma.friendship.findUnique({
+      where: {
+        userId_friendId: {
+          userId,
+          friendId: friend.id,
+        },
+      },
+      include: {
+        friend: {
+          select: friendSelect,
+        },
+      },
+    });
+
+    if (existingFriendship) {
+      return {
+        status: 'accepted',
+        friend: this.toFriendResponse(
+          existingFriendship.friend,
+          existingFriendship.createdAt,
+        ),
+      };
+    }
+
+    const reciprocalRequest = await this.prisma.friendRequest.findUnique({
+      where: {
+        requesterId_recipientId: {
+          requesterId: friend.id,
+          recipientId: userId,
+        },
+      },
+    });
+
+    if (reciprocalRequest?.status === 'PENDING') {
+      return this.acceptFriendRequest(userId, reciprocalRequest.id);
+    }
+
+    const request = await this.prisma.friendRequest.upsert({
+      where: {
+        requesterId_recipientId: {
+          requesterId: userId,
+          recipientId: friend.id,
+        },
+      },
+      update: {
+        status: 'PENDING',
+        respondedAt: null,
+      },
+      create: {
+        requesterId: userId,
+        recipientId: friend.id,
+      },
+      include: {
+        recipient: {
+          select: requestUserSelect,
+        },
+      },
+    });
+
+    return {
+      status: 'pending',
+      request: this.toFriendRequestResponse(request, 'outgoing'),
+    };
+  }
+
+  async acceptFriendRequest(userId: string, requestId: string) {
+    const request = await this.prisma.friendRequest.findUnique({
+      where: { id: requestId },
+      include: {
+        requester: {
+          select: requestUserSelect,
+        },
+      },
+    });
+
+    if (!request) {
+      throw new NotFoundException('Friend request not found');
+    }
+
+    if (request.recipientId !== userId) {
+      throw new ForbiddenException('You cannot respond to this request');
+    }
+
+    if (request.status !== 'PENDING') {
+      throw new BadRequestException('This friend request is no longer pending');
+    }
+
     const friendship = await this.prisma.$transaction(async (tx) => {
-      const currentUserFriendship = await tx.friendship.upsert({
+      await tx.friendRequest.update({
+        where: { id: requestId },
+        data: {
+          status: 'ACCEPTED',
+          respondedAt: new Date(),
+        },
+      });
+
+      const acceptedFriendship = await tx.friendship.upsert({
         where: {
           userId_friendId: {
             userId,
-            friendId: friend.id,
+            friendId: request.requesterId,
           },
         },
         update: {},
         create: {
           userId,
-          friendId: friend.id,
+          friendId: request.requesterId,
         },
         include: {
           friend: {
@@ -76,22 +215,64 @@ export class FriendsService {
       await tx.friendship.upsert({
         where: {
           userId_friendId: {
-            userId: friend.id,
+            userId: request.requesterId,
             friendId: userId,
           },
         },
         update: {},
         create: {
-          userId: friend.id,
+          userId: request.requesterId,
           friendId: userId,
         },
       });
 
-      return currentUserFriendship;
+      return acceptedFriendship;
     });
 
     return {
+      status: 'accepted',
       friend: this.toFriendResponse(friendship.friend, friendship.createdAt),
+    };
+  }
+
+  async declineFriendRequest(userId: string, requestId: string) {
+    const request = await this.prisma.friendRequest.findUnique({
+      where: { id: requestId },
+      include: {
+        requester: {
+          select: requestUserSelect,
+        },
+      },
+    });
+
+    if (!request) {
+      throw new NotFoundException('Friend request not found');
+    }
+
+    if (request.recipientId !== userId) {
+      throw new ForbiddenException('You cannot respond to this request');
+    }
+
+    if (request.status !== 'PENDING') {
+      throw new BadRequestException('This friend request is no longer pending');
+    }
+
+    const declinedRequest = await this.prisma.friendRequest.update({
+      where: { id: requestId },
+      data: {
+        status: 'DECLINED',
+        respondedAt: new Date(),
+      },
+      include: {
+        requester: {
+          select: requestUserSelect,
+        },
+      },
+    });
+
+    return {
+      status: 'declined',
+      request: this.toFriendRequestResponse(declinedRequest, 'incoming'),
     };
   }
 
@@ -163,6 +344,19 @@ export class FriendsService {
     return {
       ...friend,
       friendSince,
+    };
+  }
+
+  private toFriendRequestResponse(
+    request: any,
+    direction: 'incoming' | 'outgoing',
+  ) {
+    return {
+      id: request.id,
+      status: request.status,
+      direction,
+      createdAt: request.createdAt,
+      user: direction === 'incoming' ? request.requester : request.recipient,
     };
   }
 }
