@@ -30,6 +30,23 @@ export interface WebhookResult {
 }
 
 /**
+ * Authoritative transaction state fetched server-to-server from the gateway.
+ * This is trusted (unlike a raw webhook body), because we asked the gateway
+ * directly using our own credentials.
+ */
+export interface VerifiedTransaction {
+  /** Gateway transaction id. */
+  transactionId: string;
+  /** Our Payment.id (the gateway's merchant_order_id / special_reference). */
+  paymentId: string | null;
+  /** Truly successful: paid, not pending, not voided, not refunded. */
+  success: boolean;
+  amountCents: number;
+  currency: string;
+  integrationId: number | null;
+}
+
+/**
  * A payment gateway. Adding a second provider (Kashier, Stripe, ...) means
  * implementing this interface and registering it in PaymentsModule — nothing
  * else in the payments flow needs to change.

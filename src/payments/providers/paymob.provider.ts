@@ -8,6 +8,7 @@ import {
   CheckoutRequest,
   CheckoutResult,
   PaymentProvider,
+  VerifiedTransaction,
   WebhookResult,
 } from './payment-provider.interface';
 
@@ -59,6 +60,11 @@ export class PaymobProvider implements PaymentProvider {
 
   private get hmacSecret() {
     return process.env.PAYMOB_HMAC_SECRET || '';
+  }
+
+  /** Legacy API key (base64 JWT) — used for the auth-token / inquiry flow. */
+  private get apiKey() {
+    return process.env.PAYMOB_API_KEY || '';
   }
 
   private get integrationIds(): number[] {
@@ -140,6 +146,61 @@ export class PaymobProvider implements PaymentProvider {
     return {
       checkoutUrl,
       providerRef: data.id ? String(data.id) : undefined,
+    };
+  }
+
+  /**
+   * Authoritative check: ask Paymob directly for a transaction's status using
+   * our own credentials. Trusted regardless of the (unreliable) webhook HMAC.
+   */
+  async verifyTransaction(
+    transactionId: string | number,
+  ): Promise<VerifiedTransaction | null> {
+    if (!this.apiKey) {
+      throw new InternalServerErrorException(
+        'Paymob is not configured (missing PAYMOB_API_KEY)',
+      );
+    }
+
+    // 1. Exchange the API key for a short-lived auth token.
+    const authRes = await fetch(`${this.baseUrl}/api/auth/tokens`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ api_key: this.apiKey }),
+    });
+    const authData = await authRes.json().catch(() => null);
+    const token: string | undefined = authData?.token;
+    if (!authRes.ok || !token) {
+      this.logger.error(`Paymob auth failed (${authRes.status})`);
+      throw new InternalServerErrorException('Paymob authentication failed');
+    }
+
+    // 2. Retrieve the transaction.
+    const txnRes = await fetch(
+      `${this.baseUrl}/api/acceptance/transactions/${transactionId}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    const txn = await txnRes.json().catch(() => null);
+    if (!txnRes.ok || !txn || txn.id == null) {
+      this.logger.warn(
+        `Paymob transaction ${transactionId} not retrievable (${txnRes.status})`,
+      );
+      return null;
+    }
+
+    return {
+      transactionId: String(txn.id),
+      paymentId: txn.order?.merchant_order_id
+        ? String(txn.order.merchant_order_id)
+        : null,
+      success:
+        txn.success === true &&
+        txn.pending === false &&
+        txn.is_refunded === false &&
+        txn.is_voided === false,
+      amountCents: Number(txn.amount_cents),
+      currency: txn.currency,
+      integrationId: txn.integration_id != null ? Number(txn.integration_id) : null,
     };
   }
 

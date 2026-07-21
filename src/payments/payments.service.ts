@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -9,6 +8,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreditsService } from '../credits/credits.service';
 import { findCreditPackage } from '../credits/credit-packages';
 import { PaymobProvider } from './providers/paymob.provider';
+import { VerifiedTransaction } from './providers/payment-provider.interface';
 import { CreateCheckoutDto } from './dto/create-checkout.dto';
 
 @Injectable()
@@ -99,42 +99,61 @@ export class PaymentsService {
    * of the same webhook are no-ops.
    */
   async handleWebhook(query: Record<string, any>, body: any) {
-    // TEMP DEBUG — remove after fixing HMAC. Dumps the raw webhook so we can
-    // reverse-engineer Paymob's exact signature computation.
-    this.logger.warn(`[WH-DEBUG] query=${JSON.stringify(query)}`);
-    this.logger.warn(`[WH-DEBUG] body=${JSON.stringify(body)}`);
-
-    const result = this.paymob.parseWebhook(query, body);
-
-    if (!result.verified) {
-      this.logger.warn('Rejected payment webhook: invalid signature');
-      throw new ForbiddenException('Invalid signature');
+    // The webhook body carries the gateway transaction id. Instead of trusting
+    // Paymob's (unreliable, undocumented for Unified Checkout) HMAC, we take the
+    // id and re-fetch the transaction straight from Paymob — that response is
+    // the source of truth for whether/how much was paid.
+    const transactionId = body?.obj?.id;
+    if (transactionId == null) {
+      this.logger.warn('Payment webhook missing transaction id');
+      return { received: true };
     }
 
-    if (!result.paymentId) {
-      this.logger.warn('Payment webhook missing payment reference');
+    const txn = await this.paymob.verifyTransaction(transactionId);
+    if (!txn) {
+      this.logger.warn(
+        `Payment webhook: transaction ${transactionId} not verifiable`,
+      );
+      return { received: true };
+    }
+
+    return this.settleTransaction(txn);
+  }
+
+  /**
+   * Grants credits for an authoritative (server-verified) transaction exactly
+   * once by moving the Payment from PENDING to PAID inside a single atomic
+   * claim — repeat deliveries are no-ops.
+   */
+  private async settleTransaction(txn: VerifiedTransaction) {
+    if (!txn.paymentId) {
+      this.logger.warn('Verified transaction has no merchant_order_id');
       return { received: true };
     }
 
     const payment = await this.prisma.payment.findUnique({
-      where: { id: result.paymentId },
+      where: { id: txn.paymentId },
     });
-
     if (!payment) {
-      this.logger.warn(`Payment webhook for unknown id ${result.paymentId}`);
+      this.logger.warn(`Verified transaction for unknown payment ${txn.paymentId}`);
       return { received: true };
     }
 
-    if (!result.success) {
+    if (!txn.success) {
       if (payment.status === 'PENDING') {
         await this.prisma.payment.update({
           where: { id: payment.id },
-          data: {
-            status: 'FAILED',
-            providerRef: result.providerRef ?? payment.providerRef,
-          },
+          data: { status: 'FAILED', providerRef: txn.transactionId },
         });
       }
+      return { received: true };
+    }
+
+    // Reject amount tampering — never grant on a mismatch.
+    if (txn.amountCents !== payment.amountCents) {
+      this.logger.warn(
+        `Amount mismatch for payment ${payment.id}: gateway=${txn.amountCents} expected=${payment.amountCents}`,
+      );
       return { received: true };
     }
 
@@ -142,12 +161,8 @@ export class PaymentsService {
     // already processed by an earlier delivery, so we must not grant again.
     const claim = await this.prisma.payment.updateMany({
       where: { id: payment.id, status: 'PENDING' },
-      data: {
-        status: 'PAID',
-        providerRef: result.providerRef ?? payment.providerRef,
-      },
+      data: { status: 'PAID', providerRef: txn.transactionId },
     });
-
     if (claim.count === 0) {
       return { received: true, alreadyProcessed: true };
     }
