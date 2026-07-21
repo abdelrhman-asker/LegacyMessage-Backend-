@@ -69,24 +69,32 @@ export class MessagesService {
     const title = this.validateTitle(dto?.title);
 
     const result = await this.prisma.$transaction(async (tx) => {
-      const creditUpdate = await tx.credit.updateMany({
-        where: {
-          userId,
-          balance: {
-            gte: 1,
-          },
-        },
-        data: {
-          balance: {
-            decrement: 1,
-          },
-        },
+      const credit = await tx.credit.findUnique({
+        where: { userId },
+        select: { unlimited: true },
       });
 
-      if (creditUpdate.count === 0) {
-        throw new BadRequestException(
-          'You need at least 1 credit to send a message',
-        );
+      // Unlimited accounts send freely; everyone else spends one credit.
+      if (!credit?.unlimited) {
+        const creditUpdate = await tx.credit.updateMany({
+          where: {
+            userId,
+            balance: {
+              gte: 1,
+            },
+          },
+          data: {
+            balance: {
+              decrement: 1,
+            },
+          },
+        });
+
+        if (creditUpdate.count === 0) {
+          throw new BadRequestException(
+            'You need at least 1 credit to send a message',
+          );
+        }
       }
 
       const message = await tx.message.create({
@@ -111,6 +119,7 @@ export class MessagesService {
         where: { userId },
         select: {
           balance: true,
+          unlimited: true,
         },
       });
 

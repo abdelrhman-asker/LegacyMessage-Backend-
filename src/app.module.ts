@@ -6,6 +6,7 @@ import { CreditsModule } from './credits/credits.module';
 import { MessagesModule } from './messages/messages.module';
 import { TrustedContactsModule } from './trusted-contacts/trusted-contacts.module';
 import { FriendsModule } from './friends/friends.module';
+import { PaymentsModule } from './payments/payments.module';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { FriendsModule } from './friends/friends.module';
     FriendsModule,
     MessagesModule,
     TrustedContactsModule,
+    PaymentsModule,
   ],
 })
 export class AppModule {}
