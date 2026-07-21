@@ -99,6 +99,11 @@ export class PaymentsService {
    * of the same webhook are no-ops.
    */
   async handleWebhook(query: Record<string, any>, body: any) {
+    // TEMP DEBUG — remove after fixing HMAC. Dumps the raw webhook so we can
+    // reverse-engineer Paymob's exact signature computation.
+    this.logger.warn(`[WH-DEBUG] query=${JSON.stringify(query)}`);
+    this.logger.warn(`[WH-DEBUG] body=${JSON.stringify(body)}`);
+
     const result = this.paymob.parseWebhook(query, body);
 
     if (!result.verified) {
