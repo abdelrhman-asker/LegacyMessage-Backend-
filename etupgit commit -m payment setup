@@ -1,0 +1,656 @@
+[1mdiff --git a/example.env b/example.env[m
+[1mindex 8e52c7a..9baf295 100644[m
+[1m--- a/example.env[m
+[1m+++ b/example.env[m
+[36m@@ -1,3 +1,18 @@[m
+ DATABASE_URL="postgresql://postgres:asker1122@localhost:5432/legacy_db?schema=public"[m
+ JWT_SECRET="change_this_secret_later"[m
+ CORS_ORIGINS="http://localhost:3000,http://localhost:3001"[m
+[32m+[m
+[32m+[m[32m# --- Payments (Paymob) ---[m
+[32m+[m[32m# Public URLs used to build the checkout redirect + webhook callback.[m
+[32m+[m[32m# WEB_APP_URL   = where the browser is sent back after paying (the Next.js app)[m
+[32m+[m[32m# API_PUBLIC_URL = public URL of THIS api, where Paymob posts the webhook[m
+[32m+[m[32mWEB_APP_URL="http://localhost:3001"[m
+[32m+[m[32mAPI_PUBLIC_URL="http://localhost:3000"[m
+[32m+[m
+[32m+[m[32m# Paymob credentials (get these from the Paymob dashboard). Use test keys for sandbox.[m
+[32m+[m[32mPAYMOB_BASE_URL="https://accept.paymob.com"[m
+[32m+[m[32mPAYMOB_PUBLIC_KEY=""[m
+[32m+[m[32mPAYMOB_SECRET_KEY=""[m
+[32m+[m[32mPAYMOB_HMAC_SECRET=""[m
+[32m+[m[32m# Comma-separated integer integration IDs for the methods you enabled (card, wallet, ...)[m
+[32m+[m[32mPAYMOB_INTEGRATION_IDS=""[m
+[1mdiff --git a/prisma/migrations/20260720120000_credits_payments/migration.sql b/prisma/migrations/20260720120000_credits_payments/migration.sql[m
+[1mnew file mode 100644[m
+[1mindex 0000000..0d8abee[m
+[1m--- /dev/null[m
+[1m+++ b/prisma/migrations/20260720120000_credits_payments/migration.sql[m
+[36m@@ -0,0 +1,28 @@[m
+[32m+[m[32m-- CreateEnum[m
+[32m+[m[32mCREATE TYPE "PaymentStatus" AS ENUM ('PENDING', 'PAID', 'FAILED');[m
+[32m+[m
+[32m+[m[32m-- Allow an account to hold unlimited credits (purchased package).[m
+[32m+[m[32mALTER TABLE "Credit" ADD COLUMN "unlimited" BOOLEAN NOT NULL DEFAULT false;[m
+[32m+[m
+[32m+[m[32m-- Store credit purchases and their gateway lifecycle.[m
+[32m+[m[32mCREATE TABLE "Payment" ([m
+[32m+[m[32m    "id" TEXT NOT NULL,[m
+[32m+[m[32m    "userId" TEXT NOT NULL,[m
+[32m+[m[32m    "packageId" TEXT NOT NULL,[m
+[32m+[m[32m    "credits" INTEGER NOT NULL DEFAULT 0,[m
+[32m+[m[32m    "unlimited" BOOLEAN NOT NULL DEFAULT false,[m
+[32m+[m[32m    "amountCents" INTEGER NOT NULL,[m
+[32m+[m[32m    "currency" TEXT NOT NULL DEFAULT 'EGP',[m
+[32m+[m[32m    "provider" TEXT NOT NULL DEFAULT 'paymob',[m
+[32m+[m[32m    "status" "PaymentStatus" NOT NULL DEFAULT 'PENDING',[m
+[32m+[m[32m    "providerRef" TEXT,[m
+[32m+[m[32m    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,[m
+[32m+[m[32m    "updatedAt" TIMESTAMP(3) NOT NULL,[m
+[32m+[m
+[32m+[m[32m    CONSTRAINT "Payment_pkey" PRIMARY KEY ("id")[m
+[32m+[m[32m);[m
+[32m+[m
+[32m+[m[32mCREATE INDEX "Payment_userId_idx" ON "Payment"("userId");[m
+[32m+[m[32mCREATE INDEX "Payment_providerRef_idx" ON "Payment"("providerRef");[m
+[32m+[m
+[32m+[m[32mALTER TABLE "Payment" ADD CONSTRAINT "Payment_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;[m
+[1mdiff --git a/prisma/schema.prisma b/prisma/schema.prisma[m
+[1mindex 80db037..11cdc79 100644[m
+[1m--- a/prisma/schema.prisma[m
+[1m+++ b/prisma/schema.prisma[m
+[36m@@ -25,6 +25,12 @@[m [menum FriendRequestStatus {[m
+   DECLINED[m
+ }[m
+ [m
+[32m+[m[32menum PaymentStatus {[m
+[32m+[m[32m  PENDING[m
+[32m+[m[32m  PAID[m
+[32m+[m[32m  FAILED[m
+[32m+[m[32m}[m
+[32m+[m
+ model User {[m
+   id           String   @id @default(uuid())[m
+   name         String[m
+[36m@@ -42,18 +48,40 @@[m [mmodel User {[m
+   sentFriendRequests  FriendRequest[]  @relation("FriendRequestRequester")[m
+   receivedFriendRequests FriendRequest[] @relation("FriendRequestRecipient")[m
+   trustedContacts     TrustedContact[][m
+[32m+[m[32m  payments            Payment[][m
+ }[m
+ [m
+ model Credit {[m
+   id        String   @id @default(uuid())[m
+   userId    String   @unique[m
+   balance   Int      @default(0)[m
+[32m+[m[32m  unlimited Boolean  @default(false)[m
+   createdAt DateTime @default(now())[m
+   updatedAt DateTime @updatedAt[m
+ [m
+   user User @relation(fields: [userId], references: [id], onDelete: Cascade)[m
+ }[m
+ [m
+[32m+[m[32mmodel Payment {[m
+[32m+[m[32m  id          String        @id @default(uuid())[m
+[32m+[m[32m  userId      String[m
+[32m+[m[32m  packageId   String[m
+[32m+[m[32m  credits     Int           @default(0)[m
+[32m+[m[32m  unlimited   Boolean       @default(false)[m
+[32m+[m[32m  amountCents Int[m
+[32m+[m[32m  currency    String        @default("EGP")[m
+[32m+[m[32m  provider    String        @default("paymob")[m
+[32m+[m[32m  status      PaymentStatus @default(PENDING)[m
+[32m+[m[32m  providerRef String?[m
+[32m+[m[32m  createdAt   DateTime      @default(now())[m
+[32m+[m[32m  updatedAt   DateTime      @updatedAt[m
+[32m+[m
+[32m+[m[32m  user User @relation(fields: [userId], references: [id], onDelete: Cascade)[m
+[32m+[m
+[32m+[m[32m  @@index([userId])[m
+[32m+[m[32m  @@index([providerRef])[m
+[32m+[m[32m}[m
+[32m+[m
+ model Message {[m
+   id               String        @id @default(uuid())[m
+   senderId         String[m
+[1mdiff --git a/src/app.module.ts b/src/app.module.ts[m
+[1mindex 8ff2cab..e4e7159 100644[m
+[1m--- a/src/app.module.ts[m
+[1m+++ b/src/app.module.ts[m
+[36m@@ -6,6 +6,7 @@[m [mimport { CreditsModule } from './credits/credits.module';[m
+ import { MessagesModule } from './messages/messages.module';[m
+ import { TrustedContactsModule } from './trusted-contacts/trusted-contacts.module';[m
+ import { FriendsModule } from './friends/friends.module';[m
+[32m+[m[32mimport { PaymentsModule } from './payments/payments.module';[m
+ [m
+ @Module({[m
+   imports: [[m
+[36m@@ -16,6 +17,7 @@[m [mimport { FriendsModule } from './friends/friends.module';[m
+     FriendsModule,[m
+     MessagesModule,[m
+     TrustedContactsModule,[m
+[32m+[m[32m    PaymentsModule,[m
+   ],[m
+ })[m
+ export class AppModule {}[m
+[1mdiff --git a/src/credits/credit-packages.ts b/src/credits/credit-packages.ts[m
+[1mnew file mode 100644[m
+[1mindex 0000000..4307828[m
+[1m--- /dev/null[m
+[1m+++ b/src/credits/credit-packages.ts[m
+[36m@@ -0,0 +1,56 @@[m
+[32m+[m[32mexport type CreditPackage = {[m
+[32m+[m[32m  /** Stable identifier sent by the client and stored on Payment. */[m
+[32m+[m[32m  id: string;[m
+[32m+[m[32m  /** Human-readable label shown in the UI. */[m
+[32m+[m[32m  label: string;[m
+[32m+[m[32m  /** Credits granted on success. Ignored when `unlimited` is true. */[m
+[32m+[m[32m  credits: number;[m
+[32m+[m[32m  /** When true, the purchase flips the account to unlimited credits. */[m
+[32m+[m[32m  unlimited: boolean;[m
+[32m+[m[32m  /** Price in the smallest currency unit (piastres) — 50 EGP => 5000. */[m
+[32m+[m[32m  amountCents: number;[m
+[32m+[m[32m  currency: 'EGP';[m
+[32m+[m[32m};[m
+[32m+[m
+[32m+[m[32m/**[m
+[32m+[m[32m * Single source of truth for what a user can buy. Prices are defined here in[m
+[32m+[m[32m * piastres so the amount charged is never derived from the (untrusted) client.[m
+[32m+[m[32m */[m
+[32m+[m[32mexport const CREDIT_PACKAGES: CreditPackage[] = [[m
+[32m+[m[32m  {[m
+[32m+[m[32m    id: '1',[m
+[32m+[m[32m    label: '1 credit',[m
+[32m+[m[32m    credits: 1,[m
+[32m+[m[32m    unlimited: false,[m
+[32m+[m[32m    amountCents: 50 * 100,[m
+[32m+[m[32m    currency: 'EGP',[m
+[32m+[m[32m  },[m
+[32m+[m[32m  {[m
+[32m+[m[32m    id: '2',[m
+[32m+[m[32m    label: '2 credits',[m
+[32m+[m[32m    credits: 2,[m
+[32m+[m[32m    unlimited: false,[m
+[32m+[m[32m    amountCents: 80 * 100,[m
+[32m+[m[32m    currency: 'EGP',[m
+[32m+[m[32m  },[m
+[32m+[m[32m  {[m
+[32m+[m[32m    id: '5',[m
+[32m+[m[32m    label: '5 credits',[m
+[32m+[m[32m    credits: 5,[m
+[32m+[m[32m    unlimited: false,[m
+[32m+[m[32m    amountCents: 180 * 100,[m
+[32m+[m[32m    currency: 'EGP',[m
+[32m+[m[32m  },[m
+[32m+[m[32m  {[m
+[32m+[m[32m    id: 'unlimited',[m
+[32m+[m[32m    label: 'Unlimited',[m
+[32m+[m[32m    credits: 0,[m
+[32m+[m[32m    unlimited: true,[m
+[32m+[m[32m    amountCents: 1000 * 100,[m
+[32m+[m[32m    currency: 'EGP',[m
+[32m+[m[32m  },[m
+[32m+[m[32m];[m
+[32m+[m
+[32m+[m[32mexport function findCreditPackage(id: string): CreditPackage | undefined {[m
+[32m+[m[32m  return CREDIT_PACKAGES.find((pkg) => pkg.id === id);[m
+[32m+[m[32m}[m
+[1mdiff --git a/src/credits/credits.controller.ts b/src/credits/credits.controller.ts[m
+[1mindex bce9de1..ba77c5c 100644[m
+[1m--- a/src/credits/credits.controller.ts[m
+[1m+++ b/src/credits/credits.controller.ts[m
+[36m@@ -1,4 +1,42 @@[m
+[31m-import { Controller } from '@nestjs/common';[m
+[32m+[m[32mimport {[m
+[32m+[m[32m  Controller,[m
+[32m+[m[32m  Get,[m
+[32m+[m[32m  Headers,[m
+[32m+[m[32m  UnauthorizedException,[m
+[32m+[m[32m} from '@nestjs/common';[m
+[32m+[m[32mimport { AuthService } from '../auth/auth.service';[m
+[32m+[m[32mimport { CreditsService } from './credits.service';[m
+ [m
+ @Controller('credits')[m
+[31m-export class CreditsController {}[m
+[32m+[m[32mexport class CreditsController {[m
+[32m+[m[32m  constructor([m
+[32m+[m[32m    private readonly creditsService: CreditsService,[m
+[32m+[m[32m    private readonly authService: AuthService,[m
+[32m+[m[32m  ) {}[m
+[32m+[m
+[32m+[m[32m  /** Public: the packages a user can buy. */[m
+[32m+[m[32m  @Get('packages')[m
+[32m+[m[32m  listPackages() {[m
+[32m+[m[32m    return this.creditsService.listPackages();[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  /** Current balance for the signed-in user. */[m
+[32m+[m[32m  @Get()[m
+[32m+[m[32m  getBalance(@Headers('authorization') authorization?: string) {[m
+[32m+[m[32m    return this.creditsService.getBalance(this.getUserId(authorization));[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  private getUserId(authorization?: string) {[m
+[32m+[m[32m    if (!authorization) {[m
+[32m+[m[32m      throw new UnauthorizedException('Missing authorization header');[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    const [type, token] = authorization.split(' ');[m
+[32m+[m
+[32m+[m[32m    if (type !== 'Bearer' || !token) {[m
+[32m+[m[32m      throw new UnauthorizedException('Invalid authorization header');[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    return this.authService.verifyToken(token).sub;[m
+[32m+[m[32m  }[m
+[32m+[m[32m}[m
+[1mdiff --git a/src/credits/credits.module.ts b/src/credits/credits.module.ts[m
+[1mindex 5977612..5cbb41b 100644[m
+[1m--- a/src/credits/credits.module.ts[m
+[1m+++ b/src/credits/credits.module.ts[m
+[36m@@ -1,9 +1,12 @@[m
+ import { Module } from '@nestjs/common';[m
+[32m+[m[32mimport { AuthModule } from '../auth/auth.module';[m
+ import { CreditsController } from './credits.controller';[m
+ import { CreditsService } from './credits.service';[m
+ [m
+ @Module({[m
+[32m+[m[32m  imports: [AuthModule],[m
+   controllers: [CreditsController],[m
+[31m-  providers: [CreditsService][m
+[32m+[m[32m  providers: [CreditsService],[m
+[32m+[m[32m  exports: [CreditsService],[m
+ })[m
+ export class CreditsModule {}[m
+[1mdiff --git a/src/credits/credits.service.ts b/src/credits/credits.service.ts[m
+[1mindex a4de1cb..2658e3a 100644[m
+[1m--- a/src/credits/credits.service.ts[m
+[1m+++ b/src/credits/credits.service.ts[m
+[36m@@ -1,4 +1,60 @@[m
+ import { Injectable } from '@nestjs/common';[m
+[32m+[m[32mimport { PrismaService } from '../prisma/prisma.service';[m
+[32m+[m[32mimport { CREDIT_PACKAGES, CreditPackage } from './credit-packages';[m
+ [m
+ @Injectable()[m
+[31m-export class CreditsService {}[m
+[32m+[m[32mexport class CreditsService {[m
+[32m+[m[32m  constructor(private readonly prisma: PrismaService) {}[m
+[32m+[m
+[32m+[m[32m  listPackages() {[m
+[32m+[m[32m    return {[m
+[32m+[m[32m      packages: CREDIT_PACKAGES.map((pkg) => ({[m
+[32m+[m[32m        id: pkg.id,[m
+[32m+[m[32m        label: pkg.label,[m
+[32m+[m[32m        credits: pkg.credits,[m
+[32m+[m[32m        unlimited: pkg.unlimited,[m
+[32m+[m[32m        amountCents: pkg.amountCents,[m
+[32m+[m[32m        // Convenience field for display (whole EGP).[m
+[32m+[m[32m        price: pkg.amountCents / 100,[m
+[32m+[m[32m        currency: pkg.currency,[m
+[32m+[m[32m      })),[m
+[32m+[m[32m    };[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  async getBalance(userId: string) {[m
+[32m+[m[32m    const credit = await this.prisma.credit.findUnique({[m
+[32m+[m[32m      where: { userId },[m
+[32m+[m[32m      select: { balance: true, unlimited: true },[m
+[32m+[m[32m    });[m
+[32m+[m
+[32m+[m[32m    return {[m
+[32m+[m[32m      credits: {[m
+[32m+[m[32m        balance: credit?.balance ?? 0,[m
+[32m+[m[32m        unlimited: credit?.unlimited ?? false,[m
+[32m+[m[32m      },[m
+[32m+[m[32m    };[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  /**[m
+[32m+[m[32m   * Apply a purchased package to the user's balance. Callers must run this only[m
+[32m+[m[32m   * after a payment has been verified as paid; idempotency is handled upstream[m
+[32m+[m[32m   * by the Payment row transition (PENDING -> PAID happens once).[m
+[32m+[m[32m   */[m
+[32m+[m[32m  async grantPackage(userId: string, pkg: CreditPackage) {[m
+[32m+[m[32m    if (pkg.unlimited) {[m
+[32m+[m[32m      return this.prisma.credit.upsert({[m
+[32m+[m[32m        where: { userId },[m
+[32m+[m[32m        create: { userId, balance: 0, unlimited: true },[m
+[32m+[m[32m        update: { unlimited: true },[m
+[32m+[m[32m        select: { balance: true, unlimited: true },[m
+[32m+[m[32m      });[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    return this.prisma.credit.upsert({[m
+[32m+[m[32m      where: { userId },[m
+[32m+[m[32m      create: { userId, balance: pkg.credits },[m
+[32m+[m[32m      update: { balance: { increment: pkg.credits } },[m
+[32m+[m[32m      select: { balance: true, unlimited: true },[m
+[32m+[m[32m    });[m
+[32m+[m[32m  }[m
+[32m+[m[32m}[m
+[1mdiff --git a/src/messages/messages.service.ts b/src/messages/messages.service.ts[m
+[1mindex 1410160..cfa3d2f 100644[m
+[1m--- a/src/messages/messages.service.ts[m
+[1m+++ b/src/messages/messages.service.ts[m
+[36m@@ -69,24 +69,32 @@[m [mexport class MessagesService {[m
+     const title = this.validateTitle(dto?.title);[m
+ [m
+     const result = await this.prisma.$transaction(async (tx) => {[m
+[31m-      const creditUpdate = await tx.credit.updateMany({[m
+[31m-        where: {[m
+[31m-          userId,[m
+[31m-          balance: {[m
+[31m-            gte: 1,[m
+[32m+[m[32m      const credit = await tx.credit.findUnique({[m
+[32m+[m[32m        where: { userId },[m
+[32m+[m[32m        select: { unlimited: true },[m
+[32m+[m[32m      });[m
+[32m+[m
+[32m+[m[32m      // Unlimited accounts send freely; everyone else spends one credit.[m
+[32m+[m[32m      if (!credit?.unlimited) {[m
+[32m+[m[32m        const creditUpdate = await tx.credit.updateMany({[m
+[32m+[m[32m          where: {[m
+[32m+[m[32m            userId,[m
+[32m+[m[32m            balance: {[m
+[32m+[m[32m              gte: 1,[m
+[32m+[m[32m            },[m
+           },[m
+[31m-        },[m
+[31m-        data: {[m
+[31m-          balance: {[m
+[31m-            decrement: 1,[m
+[32m+[m[32m          data: {[m
+[32m+[m[32m            balance: {[m
+[32m+[m[32m              decrement: 1,[m
+[32m+[m[32m            },[m
+           },[m
+[31m-        },[m
+[31m-      });[m
+[32m+[m[32m        });[m
+ [m
+[31m-      if (creditUpdate.count === 0) {[m
+[31m-        throw new BadRequestException([m
+[31m-          'You need at least 1 credit to send a message',[m
+[31m-        );[m
+[32m+[m[32m        if (creditUpdate.count === 0) {[m
+[32m+[m[32m          throw new BadRequestException([m
+[32m+[m[32m            'You need at least 1 credit to send a message',[m
+[32m+[m[32m          );[m
+[32m+[m[32m        }[m
+       }[m
+ [m
+       const message = await tx.message.create({[m
+[36m@@ -111,6 +119,7 @@[m [mexport class MessagesService {[m
+         where: { userId },[m
+         select: {[m
+           balance: true,[m
+[32m+[m[32m          unlimited: true,[m
+         },[m
+       });[m
+ [m
+[1mdiff --git a/src/payments/dto/create-checkout.dto.ts b/src/payments/dto/create-checkout.dto.ts[m
+[1mnew file mode 100644[m
+[1mindex 0000000..06874b3[m
+[1m--- /dev/null[m
+[1m+++ b/src/payments/dto/create-checkout.dto.ts[m
+[36m@@ -0,0 +1,4 @@[m
+[32m+[m[32mexport class CreateCheckoutDto {[m
+[32m+[m[32m  /** Id of the credit package the user wants to buy (see CREDIT_PACKAGES). */[m
+[32m+[m[32m  packageId?: string;[m
+[32m+[m[32m}[m
+[1mdiff --git a/src/payments/payments.controller.ts b/src/payments/payments.controller.ts[m
+[1mnew file mode 100644[m
+[1mindex 0000000..153de80[m
+[1m--- /dev/null[m
+[1m+++ b/src/payments/payments.controller.ts[m
+[36m@@ -0,0 +1,71 @@[m
+[32m+[m[32mimport {[m
+[32m+[m[32m  Body,[m
+[32m+[m[32m  Controller,[m
+[32m+[m[32m  Get,[m
+[32m+[m[32m  Headers,[m
+[32m+[m[32m  HttpCode,[m
+[32m+[m[32m  Param,[m
+[32m+[m[32m  Post,[m
+[32m+[m[32m  Query,[m
+[32m+[m[32m  UnauthorizedException,[m
+[32m+[m[32m} from '@nestjs/common';[m
+[32m+[m[32mimport { AuthService } from '../auth/auth.service';[m
+[32m+[m[32mimport { PaymentsService } from './payments.service';[m
+[32m+[m[32mimport { CreateCheckoutDto } from './dto/create-checkout.dto';[m
+[32m+[m
+[32m+[m[32m@Controller('payments')[m
+[32m+[m[32mexport class PaymentsController {[m
+[32m+[m[32m  constructor([m
+[32m+[m[32m    private readonly paymentsService: PaymentsService,[m
+[32m+[m[32m    private readonly authService: AuthService,[m
+[32m+[m[32m  ) {}[m
+[32m+[m
+[32m+[m[32m  /** Start a purchase — returns the hosted checkout URL to redirect to. */[m
+[32m+[m[32m  @Post('checkout')[m
+[32m+[m[32m  createCheckout([m
+[32m+[m[32m    @Headers('authorization') authorization: string | undefined,[m
+[32m+[m[32m    @Body() dto: CreateCheckoutDto,[m
+[32m+[m[32m  ) {[m
+[32m+[m[32m    return this.paymentsService.createCheckout([m
+[32m+[m[32m      this.getUserId(authorization),[m
+[32m+[m[32m      dto,[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  /**[m
+[32m+[m[32m   * Gateway server-to-server callback. Public (the gateway is unauthenticated),[m
+[32m+[m[32m   * but the request signature is verified inside the service before anything[m
+[32m+[m[32m   * is granted.[m
+[32m+[m[32m   */[m
+[32m+[m[32m  @Post('webhook')[m
+[32m+[m[32m  @HttpCode(200)[m
+[32m+[m[32m  handleWebhook(@Query() query: Record<string, any>, @Body() body: any) {[m
+[32m+[m[32m    return this.paymentsService.handleWebhook(query, body);[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  /** Poll a payment's status (used by the post-checkout callback page). */[m
+[32m+[m[32m  @Get(':paymentId')[m
+[32m+[m[32m  getStatus([m
+[32m+[m[32m    @Headers('authorization') authorization: string | undefined,[m
+[32m+[m[32m    @Param('paymentId') paymentId: string,[m
+[32m+[m[32m  ) {[m
+[32m+[m[32m    return this.paymentsService.getStatus([m
+[32m+[m[32m      this.getUserId(authorization),[m
+[32m+[m[32m      paymentId,[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  private getUserId(authorization?: string) {[m
+[32m+[m[32m    if (!authorization) {[m
+[32m+[m[32m      throw new UnauthorizedException('Missing authorization header');[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    const [type, token] = authorization.split(' ');[m
+[32m+[m
+[32m+[m[32m    if (type !== 'Bearer' || !token) {[m
+[32m+[m[32m      throw new UnauthorizedException('Invalid authorization header');[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    return this.authService.verifyToken(token).sub;[m
+[32m+[m[32m  }[m
+[32m+[m[32m}[m
+[1mdiff --git a/src/payments/payments.module.ts b/src/payments/payments.module.ts[m
+[1mnew file mode 100644[m
+[1mindex 0000000..e2147a3[m
+[1m--- /dev/null[m
+[1m+++ b/src/payments/payments.module.ts[m
+[36m@@ -0,0 +1,13 @@[m
+[32m+[m[32mimport { Module } from '@nestjs/common';[m
+[32m+[m[32mimport { AuthModule } from '../auth/auth.module';[m
+[32m+[m[32mimport { CreditsModule } from '../credits/credits.module';[m
+[32m+[m[32mimport { PaymentsController } from './payments.controller';[m
+[32m+[m[32mimport { PaymentsService } from './payments.service';[m
+[32m+[m[32mimport { PaymobProvider } from './providers/paymob.provider';[m
+[32m+[m
+[32m+[m[32m@Module({[m
+[32m+[m[32m  imports: [AuthModule, CreditsModule],[m
+[32m+[m[32m  controllers: [PaymentsController],[m
+[32m+[m[32m  providers: [PaymentsService, PaymobProvider],[m
+[32m+[m[32m})[m
+[32m+[m[32mexport class PaymentsModule {}[m
+[1mdiff --git a/src/payments/payments.service.ts b/src/payments/payments.service.ts[m
+[1mnew file mode 100644[m
+[1mindex 0000000..26a7aa4[m
+[1m--- /dev/null[m
+[1m+++ b/src/payments/payments.service.ts[m
+[36m@@ -0,0 +1,185 @@[m
+[32m+[m[32mimport {[m
+[32m+[m[32m  BadRequestException,[m
+[32m+[m[32m  ForbiddenException,[m
+[32m+[m[32m  Injectable,[m
+[32m+[m[32m  Logger,[m
+[32m+[m[32m  NotFoundException,[m
+[32m+[m[32m} from '@nestjs/common';[m
+[32m+[m[32mimport { PrismaService } from '../prisma/prisma.service';[m
+[32m+[m[32mimport { CreditsService } from '../credits/credits.service';[m
+[32m+[m[32mimport { findCreditPackage } from '../credits/credit-packages';[m
+[32m+[m[32mimport { PaymobProvider } from './providers/paymob.provider';[m
+[32m+[m[32mimport { CreateCheckoutDto } from './dto/create-checkout.dto';[m
+[32m+[m
+[32m+[m[32m@Injectable()[m
+[32m+[m[32mexport class PaymentsService {[m
+[32m+[m[32m  private readonly logger = new Logger(PaymentsService.name);[m
+[32m+[m
+[32m+[m[32m  constructor([m
+[32m+[m[32m    private readonly prisma: PrismaService,[m
+[32m+[m[32m    private readonly credits: CreditsService,[m
+[32m+[m[32m    private readonly paymob: PaymobProvider,[m
+[32m+[m[32m  ) {}[m
+[32m+[m
+[32m+[m[32m  private get webAppUrl() {[m
+[32m+[m[32m    return (process.env.WEB_APP_URL || 'http://localhost:3001').replace([m
+[32m+[m[32m      /\/+$/,[m
+[32m+[m[32m      '',[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  private get apiPublicUrl() {[m
+[32m+[m[32m    return (process.env.API_PUBLIC_URL || 'http://localhost:3000').replace([m
+[32m+[m[32m      /\/+$/,[m
+[32m+[m[32m      '',[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  async createCheckout(userId: string, dto: CreateCheckoutDto) {[m
+[32m+[m[32m    const pkg = dto?.packageId ? findCreditPackage(dto.packageId) : undefined;[m
+[32m+[m
+[32m+[m[32m    if (!pkg) {[m
+[32m+[m[32m      throw new BadRequestException('Unknown credit package');[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    const user = await this.prisma.user.findUnique({[m
+[32m+[m[32m      where: { id: userId },[m
+[32m+[m[32m      select: { id: true, name: true, email: true },[m
+[32m+[m[32m    });[m
+[32m+[m
+[32m+[m[32m    if (!user) {[m
+[32m+[m[32m      throw new NotFoundException('User not found');[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    // Record the intent first so the webhook has something to reconcile against.[m
+[32m+[m[32m    const payment = await this.prisma.payment.create({[m
+[32m+[m[32m      data: {[m
+[32m+[m[32m        userId: user.id,[m
+[32m+[m[32m        packageId: pkg.id,[m
+[32m+[m[32m        credits: pkg.credits,[m
+[32m+[m[32m        unlimited: pkg.unlimited,[m
+[32m+[m[32m        amountCents: pkg.amountCents,[m
+[32m+[m[32m        currency: pkg.currency,[m
+[32m+[m[32m        provider: this.paymob.name,[m
+[32m+[m[32m        status: 'PENDING',[m
+[32m+[m[32m      },[m
+[32m+[m[32m    });[m
+[32m+[m
+[32m+[m[32m    try {[m
+[32m+[m[32m      const { checkoutUrl, providerRef } = await this.paymob.createCheckout({[m
+[32m+[m[32m        paymentId: payment.id,[m
+[32m+[m[32m        amountCents: pkg.amountCents,[m
+[32m+[m[32m        currency: pkg.currency,[m
+[32m+[m[32m        packageLabel: pkg.label,[m
+[32m+[m[32m        user: { name: user.name, email: user.email },[m
+[32m+[m[32m        redirectUrl: `${this.webAppUrl}/billing/callback?paymentId=${payment.id}`,[m
+[32m+[m[32m        notificationUrl: `${this.apiPublicUrl}/payments/webhook`,[m
+[32m+[m[32m      });[m
+[32m+[m
+[32m+[m[32m      if (providerRef) {[m
+[32m+[m[32m        await this.prisma.payment.update({[m
+[32m+[m[32m          where: { id: payment.id },[m
+[32m+[m[32m          data: { providerRef },[m
+[32m+[m[32m        });[m
+[32m+[m[32m      }[m
+[32m+[m
+[32m+[m[32m      return { paymentId: payment.id, checkoutUrl };[m
+[32m+[m[32m    } catch (error) {[m
+[32m+[m[32m      await this.prisma.payment.update({[m
+[32m+[m[32m        where: { id: payment.id },[m
+[32m+[m[32m        data: { status: 'FAILED' },[m
+[32m+[m[32m      });[m
+[32m+[m[32m      throw error;[m
+[32m+[m[32m    }[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  /**[m
+[32m+[m[32m   * Gateway server-to-server callback. Grants credits exactly once by moving[m
+[32m+[m[32m   * the Payment from PENDING to PAID inside a transaction — repeat deliveries[m
+[32m+[m[32m   * of the same webhook are no-ops.[m
+[32m+[m[32m   */[m
+[32m+[m[32m  async handleWebhook(query: Record<string, any>, body: any) {[m
+[32m+[m[32m    const result = this.paymob.parseWebhook(query, body);[m
+[32m+[m
+[32m+[m[32m    if (!result.verified) {[m
+[32m+[m[32m      this.logger.warn('Rejected payment webhook: invalid signature');[m
+[32m+[m[32m      throw new ForbiddenException('Invalid signature');[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    if (!result.paymentId) {[m
+[32m+[m[32m      this.logger.warn('Payment webhook missing payment reference');[m
+[32m+[m[32m      return { received: true };[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    const payment = await this.prisma.payment.findUnique({[m
+[32m+[m[32m      where: { id: result.paymentId },[m
+[32m+[m[32m    });[m
+[32m+[m
+[32m+[m[32m    if (!payment) {[m
+[32m+[m[32m      this.logger.warn(`Payment webhook for unknown id ${result.paymentId}`);[m
+[32m+[m[32m      return { received: true };[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    if (!result.success) {[m
+[32m+[m[32m      if (payment.status === 'PENDING') {[m
+[32m+[m[32m        await this.prisma.payment.update({[m
+[32m+[m[32m          where: { id: payment.id },[m
+[32m+[m[32m          data: {[m
+[32m+[m[32m            status: 'FAILED',[m
+[32m+[m[32m            providerRef: result.providerRef ?? payment.providerRef,[m
+[32m+[m[32m          },[m
+[32m+[m[32m        });[m
+[32m+[m[32m      }[m
+[32m+[m[32m      return { received: true };[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    // Atomically claim the PENDING -> PAID transition; count === 0 means it was[m
+[32m+[m[32m    // already processed by an earlier delivery, so we must not grant again.[m
+[32m+[m[32m    const claim = await this.prisma.payment.updateMany({[m
+[32m+[m[32m      where: { id: payment.id, status: 'PENDING' },[m
+[32m+[m[32m      data: {[m
+[32m+[m[32m        status: 'PAID',[m
+[32m+[m[32m        providerRef: result.providerRef ?? payment.providerRef,[m
+[32m+[m[32m      },[m
+[32m+[m[32m    });[m
+[32m+[m
+[32m+[m[32m    if (claim.count === 0) {[m
+[32m+[m[32m      return { received: true, alreadyProcessed: true };[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    const pkg = findCreditPackage(payment.packageId);[m
+[32m+[m[32m    if (pkg) {[m
+[32m+[m[32m      await this.credits.grantPackage(payment.userId, pkg);[m
+[32m+[m[32m      this.logger.log([m
+[32m+[m[32m        `Granted package ${pkg.id} to user ${payment.userId} (payment ${pay
